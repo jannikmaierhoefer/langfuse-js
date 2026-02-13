@@ -76,33 +76,41 @@ export class LangfuseExporter implements SpanExporter {
     const rootSpanAttributes = rootSpan.attributes;
     const userProvidedTraceId = this.parseTraceId(spans);
     const finalTraceId = userProvidedTraceId ?? traceId;
+    const updateParent = this.parseLangfuseUpdateParent(spans);
 
-    this.langfuse.trace({
-      id: finalTraceId,
-      name: this.parseTraceName(spans) ?? rootSpan?.name,
-      userId: this.parseUserIdTraceAttribute(spans),
-      sessionId: this.parseSessionIdTraceAttribute(spans),
-      tags: this.parseTagsTraceAttribute(spans).length > 0 ? this.parseTagsTraceAttribute(spans) : undefined,
-      input:
-        "ai.prompt.messages" in rootSpanAttributes
-          ? rootSpanAttributes["ai.prompt.messages"]
-          : "ai.prompt" in rootSpanAttributes
-            ? rootSpanAttributes["ai.prompt"]
-            : "ai.toolCall.args" in rootSpanAttributes
-              ? rootSpanAttributes["ai.toolCall.args"]
-              : undefined,
-      output:
-        "ai.result.text" in rootSpanAttributes
-          ? rootSpanAttributes["ai.result.text"]
-          : "ai.toolCall.result" in rootSpanAttributes
-            ? rootSpanAttributes["ai.toolCall.result"]
-            : "ai.result.object" in rootSpanAttributes
-              ? rootSpanAttributes["ai.result.object"]
-              : "ai.result.toolCalls" in rootSpanAttributes
-                ? rootSpanAttributes["ai.result.toolCalls"]
+    if (userProvidedTraceId && !updateParent) {
+      // Only create a trace reference without updating the parent trace's properties
+      this.langfuse.trace({
+        id: finalTraceId,
+      });
+    } else {
+      this.langfuse.trace({
+        id: finalTraceId,
+        name: this.parseTraceName(spans) ?? rootSpan?.name,
+        userId: this.parseUserIdTraceAttribute(spans),
+        sessionId: this.parseSessionIdTraceAttribute(spans),
+        tags: this.parseTagsTraceAttribute(spans).length > 0 ? this.parseTagsTraceAttribute(spans) : undefined,
+        input:
+          "ai.prompt.messages" in rootSpanAttributes
+            ? rootSpanAttributes["ai.prompt.messages"]
+            : "ai.prompt" in rootSpanAttributes
+              ? rootSpanAttributes["ai.prompt"]
+              : "ai.toolCall.args" in rootSpanAttributes
+                ? rootSpanAttributes["ai.toolCall.args"]
                 : undefined,
-      metadata: this.filterTraceAttributes(this.parseMetadataTraceAttribute(spans)),
-    });
+        output:
+          "ai.result.text" in rootSpanAttributes
+            ? rootSpanAttributes["ai.result.text"]
+            : "ai.toolCall.result" in rootSpanAttributes
+              ? rootSpanAttributes["ai.toolCall.result"]
+              : "ai.result.object" in rootSpanAttributes
+                ? rootSpanAttributes["ai.result.object"]
+                : "ai.result.toolCalls" in rootSpanAttributes
+                  ? rootSpanAttributes["ai.result.toolCalls"]
+                  : undefined,
+        metadata: this.filterTraceAttributes(this.parseMetadataTraceAttribute(spans)),
+      });
+    }
 
     for (const span of spans) {
       if (this.isGenerationSpan(span)) {
@@ -307,6 +315,24 @@ export class LangfuseExporter implements SpanExporter {
       ?.toString();
   }
 
+  private parseLangfuseUpdateParent(spans: ReadableSpan[]): boolean {
+    const value = spans
+      .map((span) => this.parseSpanMetadata(span)["langfuseUpdateParent"])
+      .find((val) => val !== undefined);
+
+    // Default to true if not explicitly set
+    if (value === undefined) {
+      return true;
+    }
+
+    // Handle string "false" and boolean false
+    if (value === "false" || value === false) {
+      return false;
+    }
+
+    return true;
+  }
+
   private parseTraceName(spans: ReadableSpan[]): string | undefined {
     return spans
       .map((span) => span.attributes["resource.name"])
@@ -357,7 +383,7 @@ export class LangfuseExporter implements SpanExporter {
   }
 
   private filterTraceAttributes(obj: Record<string, any>): Record<string, any> {
-    const langfuseTraceAttributes = ["userId", "sessionId", "tags", "langfuseTraceId"];
+    const langfuseTraceAttributes = ["userId", "sessionId", "tags", "langfuseTraceId", "langfuseUpdateParent"];
 
     return Object.entries(obj).reduce(
       (acc, [key, value]) => {
